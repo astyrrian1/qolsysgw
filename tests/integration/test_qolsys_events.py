@@ -1130,6 +1130,97 @@ class TestIntegrationQolsysEvents(TestQolsysGatewayBase):
             self.assertTrue(data.sensor.is_closed)
             self.assertEqual('Closed', state['payload'])
 
+    async def test_integration_event_zone_event_zone_active_motion_retrigger_clears_on_closed(self):
+        zone_id = 10010
+        entity_id = 'my_motion'
+
+        panel, gw, _, _ = await self._ready_panel_and_gw(
+            partition_ids=[0],
+            zone_ids=[zone_id],
+        )
+
+        sensor = gw._state.partition(0).zone(zone_id)
+
+        event_open = {
+            'event': 'ZONE_EVENT',
+            'zone_event_type': 'ZONE_ACTIVE',
+            'version': 1,
+            'zone': {
+                'status': 'Open',
+                'zone_id': zone_id,
+            },
+            'requestID': '<request_id>',
+        }
+
+        event_closed = deepcopy(event_open)
+        event_closed['zone']['status'] = 'Closed'
+
+        with self.subTest(msg='Motion sensor opens on first open message'):
+            await panel.writeline(event_open)
+
+            state = await gw.wait_for_next_mqtt_publish(
+                timeout=self._TIMEOUT,
+                filters={'topic': f'homeassistant/binary_sensor/'
+                                  f'{entity_id}/state'},
+                raise_on_timeout=True,
+            )
+
+            self.assertTrue(sensor.is_open)
+            self.assertFalse(sensor.tampered)
+            self.assertEqual('Open', state['payload'])
+
+        with self.subTest(msg='Repeated open messages do not mark motion sensor tampered'):
+            await panel.writeline(event_open)
+            await panel.writeline(event_open)
+
+            attributes = await gw.wait_for_next_mqtt_publish(
+                timeout=self._TIMEOUT,
+                filters={'topic': f'homeassistant/binary_sensor/'
+                                  f'{entity_id}/attributes'},
+            )
+
+            self.assertTrue(sensor.is_open)
+            self.assertFalse(sensor.tampered)
+            self.assertIsNone(attributes)
+
+        with self.subTest(msg='Single closed message clears motion sensor after retriggers'):
+            await panel.writeline(event_closed)
+
+            state = await gw.wait_for_next_mqtt_publish(
+                timeout=self._TIMEOUT,
+                filters={'topic': f'homeassistant/binary_sensor/'
+                                  f'{entity_id}/state'},
+                raise_on_timeout=True,
+            )
+
+            self.assertTrue(sensor.is_closed)
+            self.assertFalse(sensor.tampered)
+            self.assertEqual('Closed', state['payload'])
+
+        with self.subTest(msg='Subsequent open and closed cycle works cleanly'):
+            await panel.writeline(event_open)
+
+            state_open = await gw.wait_for_next_mqtt_publish(
+                timeout=self._TIMEOUT,
+                filters={'topic': f'homeassistant/binary_sensor/'
+                                  f'{entity_id}/state'},
+                raise_on_timeout=True,
+            )
+            self.assertTrue(sensor.is_open)
+            self.assertEqual('Open', state_open['payload'])
+
+            await panel.writeline(event_closed)
+
+            state_closed = await gw.wait_for_next_mqtt_publish(
+                timeout=self._TIMEOUT,
+                filters={'topic': f'homeassistant/binary_sensor/'
+                                  f'{entity_id}/state'},
+                raise_on_timeout=True,
+            )
+            self.assertTrue(sensor.is_closed)
+            self.assertFalse(sensor.tampered)
+            self.assertEqual('Closed', state_closed['payload'])
+
     async def _test_integration_event_zone_event_zone_active(self, from_status, to_status):
         if from_status == 'Closed':
             zone_id = 10000

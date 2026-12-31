@@ -263,6 +263,17 @@ class QolsysSensorDoorWindow(QolsysSensor):
 
 
 class QolsysSensorMotion(QolsysSensor):
+    def open(self):
+        # Motion sensors with a non-zero rest/retrigger window (e.g., 15s)
+        # emit repeated ZONE_ACTIVE Open events while motion persists,
+        # followed by a single Closed event when motion stops. Do not treat
+        # consecutive Open events as cover tamper, or the Closed event gets
+        # swallowed and leaves motion stuck Open.
+        self.status = 'Open'
+
+    def closed(self):
+        self.status = 'Closed'
+
     @classmethod
     def from_json(cls, data, partition, common=None):
         return cls.from_json_subclass('Motion', data, partition, common)
